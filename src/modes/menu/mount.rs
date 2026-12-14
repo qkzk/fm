@@ -20,8 +20,8 @@ use serde_json::{from_str, from_value, Value};
 use sysinfo::Disks;
 
 use crate::common::{
-    current_uid, current_username, is_dir_empty, is_in_path, CRYPTSETUP, GIO, LSBLK, MKDIR, MOUNT,
-    UDISKSCTL, UMOUNT,
+    current_uid, current_username, is_dir_empty, is_in_path, CRYPTSETUP, DF, GIO, LSBLK, MKDIR,
+    MOUNT, UDISKSCTL, UMOUNT,
 };
 use crate::config::{ColorG, Gradient, MENU_STYLES};
 use crate::io::{
@@ -214,6 +214,7 @@ pub struct NetworkMount {
     pub kind: NetworkKind,
     pub path: String,
     pub mountpoint: String,
+    pub size: String,
 }
 
 /// Holds a network mount point.
@@ -232,11 +233,33 @@ impl NetworkMount {
         let kind = NetworkKind::from_fs_type(parts.get(parts.len() - 3)?)?;
         let mountpoint = parts.get(4)?.to_string();
         let path = parts.get(parts.len() - 2)?.to_string();
+        let size = Self::parse_size(&mountpoint);
         Some(Self {
             kind,
             mountpoint,
             path,
+            size,
         })
+    }
+
+    fn parse_size(mountpoint: &str) -> String {
+        if !is_in_path(DF) {
+            return "".to_string();
+        }
+        let Ok(output) = execute_and_output(DF, ["-h", mountpoint]) else {
+            return "".to_string();
+        };
+        let Ok(stdout) = String::from_utf8(output.stdout) else {
+            return "".to_string();
+        };
+        let second_line = stdout.lines().last().unwrap_or("");
+        let size = second_line
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .get(1)
+            .copied()
+            .unwrap_or("");
+        clean_size(size)
     }
 
     fn umount(&self, password: &mut PasswordHolder) -> Result<bool> {
@@ -394,6 +417,7 @@ pub struct EncryptedBlockDevice {
     label: Option<String>,
     model: Option<String>,
     parent: Option<String>,
+    size: Option<String>,
 }
 
 impl MountParameters for EncryptedBlockDevice {
@@ -448,6 +472,7 @@ impl From<BlockDevice> for EncryptedBlockDevice {
             label: device.label,
             model: device.model,
             parent: None,
+            size: device.size,
         }
     }
 }
@@ -585,6 +610,13 @@ impl EncryptedBlockDevice {
             is_mounted = if self.is_mounted() { "M" } else { "U" }
         )
     }
+
+    pub fn size(&self) -> String {
+        match &self.size {
+            Some(size) => clean_size(size),
+            None => "".to_string(),
+        }
+    }
 }
 
 /// A device which can be mounted.
@@ -603,6 +635,7 @@ pub struct BlockDevice {
     model: Option<String>,
     #[serde(default)]
     children: Vec<BlockDevice>,
+    size: Option<String>,
 }
 
 impl BlockDevice {
@@ -667,6 +700,13 @@ impl BlockDevice {
         }
         let output = execute_and_output(UDISKSCTL, ["power-off", "-b", &self.path])?;
         Ok(output.status.success())
+    }
+
+    pub fn size(&self) -> String {
+        match &self.size {
+            Some(size) => clean_size(size),
+            None => "".to_string(),
+        }
     }
 }
 
@@ -883,6 +923,15 @@ impl Mountable {
             Self::Remote(_) => "".to_string(),
         }
     }
+
+    pub fn size(&self) -> String {
+        match self {
+            Self::Device(device) => device.size(),
+            Self::Encrypted(device) => device.size(),
+            Self::Network(device) => device.size.clone(),
+            _ => "".to_string(),
+        }
+    }
 }
 
 impl CowStr for Mountable {
@@ -1014,11 +1063,12 @@ pub struct Mount {
 }
 
 impl Mount {
-    const WIDTHS: [Constraint; 5] = [
+    const WIDTHS: [Constraint; 6] = [
         Constraint::Length(2),
         Constraint::Length(3),
         Constraint::Max(28),
         Constraint::Length(10),
+        Constraint::Length(5),
         Constraint::Min(1),
     ];
 
@@ -1138,6 +1188,7 @@ impl Mount {
             Cell::from("sym"),
             Cell::from("path"),
             Cell::from("label"),
+            Cell::from(" size"),
             Cell::from("mountpoint"),
         ])
         .style(header_style)
@@ -1148,8 +1199,9 @@ impl Mount {
         let symbols = Cell::from(Text::from(item.symbols()));
         let path = Cell::from(Text::from(item.path_repr()));
         let label = Cell::from(Text::from(item.label()));
+        let size = Cell::from(Text::from(format!("{size:>6}", size = item.size())));
         let mountpoint = Cell::from(Text::from(item.mountpoint_repr()));
-        Row::new([bind, symbols, path, label, mountpoint]).style(self.style(index, &style))
+        Row::new([bind, symbols, path, label, size, mountpoint]).style(self.style(index, &style))
     }
 }
 
@@ -1197,11 +1249,21 @@ fn get_devices_json() -> Result<String> {
             [
                 "--json",
                 "-o",
-                "FSTYPE,PATH,UUID,MOUNTPOINT,NAME,LABEL,HOTPLUG,MODEL",
+                "FSTYPE,PATH,UUID,MOUNTPOINT,NAME,LABEL,HOTPLUG,MODEL,SIZE",
             ],
         )?
         .stdout,
     )?)
+}
+
+fn clean_size(s: &str) -> String {
+    let size = s.trim();
+    let unit = size.chars().last().unwrap_or_default().to_string();
+    let before_sep = size[..size.len() - 1]
+        .split([',', '.'])
+        .next()
+        .unwrap_or_default();
+    format!("{}{}", before_sep.trim(), unit)
 }
 
 fn truncate_string<S: AsRef<str>>(input: S, max_length: usize) -> String {

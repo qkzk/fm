@@ -2229,6 +2229,11 @@ Once that's done, it's all. No not implement anything else
   - [x] FIX: pressing escape on second tab resets first tab...
   - [x] FIX: when not in fucus "open with" (e) is hidden
 - [x] FIX: wrong description for marks & temps marks
+- [ ] FEAT: display capacity in mount menu
+  - [x] read from df output or mountinfo file
+  - [x] parse 
+  - [x] truncate display 
+  - [ ] hold &str as long as possible, use option & ? to simplify as much as possible
 
 ## TODO
 

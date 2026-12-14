@@ -237,6 +237,8 @@ pub const LSBLK: &str = "lsblk";
 pub const CRYPTSETUP: &str = "cryptsetup";
 /// udisksctl is used to mount drives
 pub const UDISKSCTL: &str = "udisksctl";
+/// df is used to check size of nfs mounted volumes
+pub const DF: &str = "df";
 /// gio is used to mount removable devices
 pub const GIO: &str = "gio";
 /// used to get information about fifo files
