@@ -233,33 +233,13 @@ impl NetworkMount {
         let kind = NetworkKind::from_fs_type(parts.get(parts.len() - 3)?)?;
         let mountpoint = parts.get(4)?.to_string();
         let path = parts.get(parts.len() - 2)?.to_string();
-        let size = Self::parse_size(&mountpoint);
+        let size = parse_size_from_df(&mountpoint);
         Some(Self {
             kind,
             mountpoint,
             path,
             size,
         })
-    }
-
-    fn parse_size(mountpoint: &str) -> String {
-        if !is_in_path(DF) {
-            return "".to_string();
-        }
-        let Ok(output) = execute_and_output(DF, ["-h", mountpoint]) else {
-            return "".to_string();
-        };
-        let Ok(stdout) = String::from_utf8(output.stdout) else {
-            return "".to_string();
-        };
-        let second_line = stdout.lines().last().unwrap_or("");
-        let size = second_line
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .get(1)
-            .copied()
-            .unwrap_or("");
-        clean_size(size)
     }
 
     fn umount(&self, password: &mut PasswordHolder) -> Result<bool> {
@@ -301,6 +281,7 @@ impl Display for NetworkMount {
 pub struct Mtp {
     pub name: String,
     pub path: String,
+    pub size: String,
     pub is_mounted: bool,
     pub is_ejected: bool,
 }
@@ -320,6 +301,7 @@ impl Mtp {
         let uid = current_uid();
         let path = format!("/run/user/{uid}/gvfs/mtp:host={name}");
         let pb_path = std::path::Path::new(&path);
+        let size = parse_size_from_df(&path);
         let is_mounted = pb_path.exists() && !is_dir_empty(pb_path)?;
         let is_ejected = false;
         #[cfg(debug_assertions)]
@@ -327,6 +309,7 @@ impl Mtp {
         Ok(Self {
             name,
             path,
+            size,
             is_mounted,
             is_ejected,
         })
@@ -385,9 +368,12 @@ impl Mtp {
     }
 
     fn symbols(&self) -> String {
-        let is_mounted = self.is_mounted();
-        let mount_repr = if is_mounted { 'M' } else { 'U' };
+        let mount_repr = if self.is_mounted() { 'M' } else { 'U' };
         format!(" {mount_repr}P")
+    }
+
+    fn size(&self) -> String {
+        self.size.clone()
     }
 }
 
@@ -405,6 +391,26 @@ impl Display for Mtp {
         }
         Ok(())
     }
+}
+
+fn parse_size_from_df(mountpoint: &str) -> String {
+    if !is_in_path(DF) {
+        return "".to_string();
+    }
+    let Ok(output) = execute_and_output(DF, ["-h", mountpoint]) else {
+        return "".to_string();
+    };
+    let Ok(stdout) = String::from_utf8(output.stdout) else {
+        return "".to_string();
+    };
+    let second_line = stdout.lines().last().unwrap_or("");
+    let size = second_line
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .get(1)
+        .copied()
+        .unwrap_or("");
+    clean_size(size)
 }
 
 /// Encrypted devices which can be mounted.
@@ -929,6 +935,7 @@ impl Mountable {
             Self::Device(device) => device.size(),
             Self::Encrypted(device) => device.size(),
             Self::Network(device) => device.size.clone(),
+            Self::MTP(device) => device.size(),
             _ => "".to_string(),
         }
     }
@@ -1199,7 +1206,7 @@ impl Mount {
         let symbols = Cell::from(Text::from(item.symbols()));
         let path = Cell::from(Text::from(item.path_repr()));
         let label = Cell::from(Text::from(item.label()));
-        let size = Cell::from(Text::from(format!("{size:>6}", size = item.size())));
+        let size = Cell::from(Text::from(item.size()));
         let mountpoint = Cell::from(Text::from(item.mountpoint_repr()));
         Row::new([bind, symbols, path, label, size, mountpoint]).style(self.style(index, &style))
     }
@@ -1257,13 +1264,16 @@ fn get_devices_json() -> Result<String> {
 }
 
 fn clean_size(s: &str) -> String {
+    if s.is_empty() {
+        return "".to_string();
+    }
     let size = s.trim();
     let unit = size.chars().last().unwrap_or_default().to_string();
     let before_sep = size[..size.len() - 1]
         .split([',', '.'])
         .next()
         .unwrap_or_default();
-    format!("{}{}", before_sep.trim(), unit)
+    format!("{:>4}{}", before_sep.trim(), unit)
 }
 
 fn truncate_string<S: AsRef<str>>(input: S, max_length: usize) -> String {

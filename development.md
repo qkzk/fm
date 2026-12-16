@@ -2233,7 +2233,8 @@ Once that's done, it's all. No not implement anything else
   - [x] read from df output or mountinfo file
   - [x] parse 
   - [x] truncate display 
-  - [ ] hold &str as long as possible, use option & ? to simplify as much as possible
+  - [x] size for iso, nfs, mtp, block device, encrypted block device 
+  - [ ] cifs
 
 ## TODO
 
